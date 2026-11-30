@@ -40,18 +40,35 @@ function Drivers.Hire(source, slot)
     DB.InsertDriverSlot(pData.identifier, slot)
 
     local state = DriverPayoutState[source]
-    if state then state.hiredSlots[slot] = true end
+    if state then
+        state.hiredSlots[slot] = true
+    else
+        -- No payout state (e.g. resource restarted while online): build it now, the DB already has the new slot
+        Drivers.InitPlayer(source, pData.identifier)
+    end
 
     return true, slotConfig.price
 end
 
 -- Beim Login: hired Slots laden, Payout-Timer initialisieren
 function Drivers.InitPlayer(source, identifier)
-    local owned = DB.GetPlayerDriverSlots(identifier)
+    local owned = DB.GetPlayerDriverSlots(identifier) or {}
     local hiredSlots = {}
     for _, s in ipairs(owned) do hiredSlots[s.slot] = true end
     DriverPayoutState[source] = { nextPayoutAt = GetGameTimer() + INTERVAL_MS, hiredSlots = hiredSlots }
 end
+
+-- Framework.OnPlayerLoaded does not refire on a resource restart, so players already online
+-- would never get a payout state and their drivers would stop paying until they relog.
+CreateThread(function()
+    for _, playerId in ipairs(GetPlayers()) do
+        local source = tonumber(playerId)
+        if not DriverPayoutState[source] then
+            local identifier = Framework.GetPlayerIdentifier(source)
+            if identifier then Drivers.InitPlayer(source, identifier) end
+        end
+    end
+end)
 
 -- Payout-Thread: zahlt allen Online-Spielern mit angestellten Fahrern aus.
 -- Nur online-Accrual, kein Offline-Catch-up (analog Rental-Billing-Thread).
